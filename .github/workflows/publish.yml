@@ -1,11 +1,8 @@
 name: Publish to npm
 
 on:
-  # Auto-triggered when semantic-release creates a GitHub release
-  release:
-    types: [published]
-
-  # Manual trigger for re-publishing or one-off releases
+  # Manual trigger only — use the "Run workflow" button in GitHub Actions.
+  # Requires the "npm" environment approval (configured in repo settings).
   workflow_dispatch:
     inputs:
       tag:
@@ -37,7 +34,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.release.tag_name || github.ref }}
+          ref: ${{ github.ref }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
