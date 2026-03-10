@@ -491,7 +491,7 @@ export function registerGetFlowErrorTool(server: McpServer): void {
 // Helper: format FlowTestResult for test_flow output
 // ============================================================
 
-function formatTestResult(result: FlowTestResult): string {
+function formatTestResult(result: FlowTestResult, runOnThread: boolean): string {
   const lines: string[] = [];
   lines.push("=== Flow Test Result ===");
   lines.push(`Success: ${result.success}`);
@@ -499,12 +499,23 @@ function formatTestResult(result: FlowTestResult): string {
   if (result.contextId) {
     lines.push(`Context ID: ${result.contextId}`);
     lines.push("");
-    lines.push(
-      "The test has been submitted. Use get_flow_context_status to poll " +
-        "the execution status, then get_flow_outputs or get_flow_error once complete."
-    );
+    if (runOnThread) {
+      // Synchronous execution — the flow has already completed on the server.
+      // The context ID can still be used to inspect outputs or errors.
+      lines.push(
+        "The flow ran synchronously. Use get_flow_outputs to retrieve outputs " +
+          "or get_flow_error if the flow encountered an error."
+      );
+    } else {
+      // Asynchronous execution — poll until complete.
+      lines.push(
+        "The test has been submitted. Use get_flow_context_status to poll " +
+          "the execution status, then get_flow_outputs or get_flow_error once complete."
+      );
+    }
   }
   if (result.errorMessage) {
+    lines.push("");
     lines.push(`Error: ${result.errorMessage}`);
   }
   if (result.errorCode !== undefined && result.errorCode !== 0) {
@@ -651,22 +662,26 @@ export function registerTestFlowTool(server: McpServer): void {
       },
     },
     async ({ instance, flow_id, output_map, scope, run_on_thread }) => {
+      const runOnThread = run_on_thread ?? true;
       try {
         const result = await withConnectionRetry(
           instance,
           async (snInstance) => {
-            const mgr = new FlowManager(snInstance, scope);
+            // Do not pass scope to the FlowManager constructor — that scope only
+            // applies to BackgroundScriptExecutor, which testFlow does not use.
+            // The scope for the ProcessFlow REST API is passed via testFlow options.
+            const mgr = new FlowManager(snInstance);
             return await mgr.testFlow({
               flowId: flow_id,
               outputMap: output_map,
               scope,
-              runOnThread: run_on_thread ?? true,
+              runOnThread,
             });
           }
         );
 
         return {
-          content: [{ type: "text" as const, text: formatTestResult(result) }],
+          content: [{ type: "text" as const, text: formatTestResult(result, runOnThread) }],
         };
       } catch (error) {
         const message =

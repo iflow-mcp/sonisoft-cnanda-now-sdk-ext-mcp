@@ -78,7 +78,7 @@ describe('test_flow tool', () => {
   })
 
   describe('execution', () => {
-    it('should test a flow and return success with context ID', async () => {
+    it('should show synchronous completion message when run_on_thread is true (default)', async () => {
       mockTestFlow.mockResolvedValue({
         success: true,
         contextId: 'abc123def456789012345678abcdef01',
@@ -97,7 +97,30 @@ describe('test_flow tool', () => {
       expect(text).toContain('=== Flow Test Result ===')
       expect(text).toContain('Success: true')
       expect(text).toContain('Context ID: abc123def456789012345678abcdef01')
+      expect(text).toContain('ran synchronously')
+      expect(text).toContain('get_flow_outputs')
+      expect(text).not.toContain('get_flow_context_status')
+    })
+
+    it('should show polling message when run_on_thread is false', async () => {
+      mockTestFlow.mockResolvedValue({
+        success: true,
+        contextId: 'abc123def456789012345678abcdef01',
+      })
+
+      const result = await client.callTool({
+        name: 'test_flow',
+        arguments: {
+          flow_id: '887dda5583237210fdb8f7b6feaad32c',
+          output_map: { current: '0ecd7552db252200a6a2b31be0b8f5e6', table_name: 'change_request' },
+          run_on_thread: false,
+        },
+      })
+
+      expect(result.isError).toBeFalsy()
+      const text = (result.content as any[])[0].text
       expect(text).toContain('get_flow_context_status')
+      expect(text).not.toContain('ran synchronously')
     })
 
     it('should pass the instance alias to withConnectionRetry', async () => {
@@ -172,6 +195,29 @@ describe('test_flow tool', () => {
       expect(text).toContain('Success: false')
       expect(text).toContain('Error: Flow definition not found')
       expect(text).toContain('Error Code: 404')
+    })
+
+    it('should add blank line separator before error when contextId is also present', async () => {
+      mockTestFlow.mockResolvedValue({
+        success: false,
+        contextId: 'ctx123',
+        errorMessage: 'Flow failed mid-execution',
+        errorCode: 0,
+      })
+
+      const result = await client.callTool({
+        name: 'test_flow',
+        arguments: {
+          flow_id: 'myflow',
+          output_map: {},
+        },
+      })
+
+      const text = (result.content as any[])[0].text
+      expect(text).toContain('Context ID: ctx123')
+      expect(text).toContain('\nError: Flow failed mid-execution')
+      // Ensure blank line separates contextId block from error
+      expect(text).toMatch(/ran synchronously[\s\S]*\n\nError:/)
     })
   })
 
