@@ -851,19 +851,6 @@ export function registerCopyFlowTool(server: McpServer): void {
 // Helper: format FlowContextDetailsResult for get_flow_execution_details
 // ============================================================
 
-/** Map numeric log-level-like state codes to human-readable labels. */
-function mapFlowState(state: string): string {
-  const stateMap: Record<string, string> = {
-    COMPLETE: "COMPLETE",
-    IN_PROGRESS: "IN_PROGRESS",
-    WAITING: "WAITING",
-    ERROR: "ERROR",
-    CANCELLED: "CANCELLED",
-    QUEUED: "QUEUED",
-  };
-  return stateMap[state] ?? state;
-}
-
 function formatFlowExecutionDetails(result: FlowContextDetailsResult): string {
   const lines: string[] = [];
   lines.push("=== Flow Execution Details ===");
@@ -872,7 +859,7 @@ function formatFlowExecutionDetails(result: FlowContextDetailsResult): string {
   const ctx = result.flowContext;
   if (ctx) {
     lines.push(`Flow: ${ctx.name}`);
-    lines.push(`State: ${mapFlowState(ctx.state)}`);
+    lines.push(`State: ${ctx.state}`);
     lines.push(`Runtime: ${ctx.runTime}ms`);
     lines.push(`Test Run: ${ctx.isTestRun}`);
     lines.push(`Executed As: ${ctx.executedAs}`);
@@ -897,7 +884,7 @@ function formatFlowExecutionDetails(result: FlowContextDetailsResult): string {
       report.subflowOperationsReports ?? {}
     );
     const allReports = [...actionReports, ...subflowReports].sort(
-      (a, b) => parseInt(a.operationsCore.order) - parseInt(b.operationsCore.order)
+      (a, b) => parseInt(a.operationsCore.order, 10) - parseInt(b.operationsCore.order, 10)
     );
 
     if (allReports.length > 0) {
@@ -908,7 +895,7 @@ function formatFlowExecutionDetails(result: FlowContextDetailsResult): string {
           action.stepLabel ??
           action.actionTypeName ??
           `Action ${action.actionName}`;
-        const state = mapFlowState(action.operationsCore.state);
+        const state = action.operationsCore.state;
         const runTime = action.operationsCore.runTime;
         lines.push(`${idx + 1}. ${label}  [${state}, ${runTime}ms]`);
 
@@ -1000,7 +987,7 @@ function formatFlowLogs(result: FlowLogResult): string {
       const action = entry.action || "(flow)";
       const ts = entry.createdOn ? ` [${entry.createdOn}]` : "";
       lines.push(
-        `[${idx + 1}] ${level} | ${action.padEnd(30)} | ${entry.message}${ts}`
+        `[${idx + 1}] ${level} | ${action.slice(0, 30).padEnd(30)} | ${entry.message}${ts}`
       );
     });
   }
