@@ -3180,7 +3180,7 @@ The test has been submitted. Use get_flow_context_status to poll the execution s
 
 ## copy_flow
 
-Copy an existing ServiceNow Flow Designer flow into a target scoped application. This is the **required first step** when you want to modify any flow — ServiceNow best practice dictates that OOB (out-of-box) and shared flows must never be modified directly; always copy into your application scope first, then modify the copy.
+Copy an existing ServiceNow Flow Designer flow into a target scoped application. This is the **best-practice first step** when you want to modify any flow — OOB (out-of-box) and shared flows should not be modified directly. Copying into your application scope first keeps the original intact and gives you a flow you own and can freely modify.
 
 This tool enables the full AI-assisted flow development lifecycle:
 

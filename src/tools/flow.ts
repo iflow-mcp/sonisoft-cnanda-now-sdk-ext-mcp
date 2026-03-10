@@ -747,7 +747,7 @@ function formatCopyResult(result: FlowCopyResult): string {
  * using FlowManager.copyFlow(), which posts to the ProcessFlow REST API
  * (POST /api/now/processflow/flow/{id}/copy).
  *
- * This is the required first step in the ServiceNow best-practice workflow
+ * This is the best-practice first step in the ServiceNow workflow
  * for modifying any flow — OOB and shared flows must never be modified
  * directly. The copy lands in draft/unpublished state in the target scope
  * and can then be pulled locally, modified, pushed, tested, and published.
@@ -764,10 +764,10 @@ export function registerCopyFlowTool(server: McpServer): void {
       title: "Copy Flow (Flow Designer)",
       description:
         "Copy an existing ServiceNow Flow Designer flow into a target scoped application. " +
-        "This is the REQUIRED first step when you want to modify any flow — ServiceNow " +
-        "best practice dictates that OOB (out-of-box) and shared flows must never be " +
-        "modified directly. Always copy into your application scope first, then modify " +
-        "the copy.\n\n" +
+        "This is the best-practice first step when you want to modify any flow — " +
+        "OOB (out-of-box) and shared flows should not be modified directly. Copying " +
+        "into your application scope first keeps the original intact and gives you a " +
+        "flow you own and can freely modify.\n\n" +
         "This tool enables the full AI-assisted flow development lifecycle:\n" +
         "  copy_flow → pull with 'now-sdk transform' → modify → push → test_flow → publish_flow\n\n" +
         "The copied flow lands in draft/unpublished state in the target scope with a new " +
