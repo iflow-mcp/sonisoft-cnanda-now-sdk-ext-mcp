@@ -343,7 +343,7 @@ describe('copy_flow tool', () => {
     })
 
     it('should pass the instance alias to withConnectionRetry', async () => {
-      mockCopyFlow.mockResolvedValue({ success: true, newFlowSysId: 'abc123' })
+      mockCopyFlow.mockResolvedValue({ success: true, newFlowSysId: 'ae463bf4ff3d143cab0192352a65a4f5' })
 
       await client.callTool({
         name: 'copy_flow',
@@ -359,7 +359,7 @@ describe('copy_flow tool', () => {
     })
 
     it('should pass correct options to FlowManager.copyFlow', async () => {
-      mockCopyFlow.mockResolvedValue({ success: true, newFlowSysId: 'newid123' })
+      mockCopyFlow.mockResolvedValue({ success: true, newFlowSysId: '887dda5583237210fdb8f7b6feaad32c' })
 
       await client.callTool({
         name: 'copy_flow',
@@ -398,6 +398,25 @@ describe('copy_flow tool', () => {
       expect(text).toContain('Success: false')
       expect(text).toContain('Error: Source flow not found')
       expect(text).toContain('Error Code: 404')
+    })
+
+    it('should show warning when success is true but no newFlowSysId is returned', async () => {
+      mockCopyFlow.mockResolvedValue({ success: true })
+
+      const result = await client.callTool({
+        name: 'copy_flow',
+        arguments: {
+          source_flow_id: 'e89e3ade731310108ef62d2b04f6a744',
+          name: 'Copy of Change - Standard',
+          target_scope: '4a5a6115402946939ee48e3fe80f60f8',
+        },
+      })
+
+      expect(result.isError).toBeFalsy()
+      const text = (result.content as any[])[0].text
+      expect(text).toContain('Success: true')
+      expect(text).toContain('may not have completed successfully')
+      expect(text).not.toContain('now-sdk transform')
     })
   })
 

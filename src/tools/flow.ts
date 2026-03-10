@@ -724,6 +724,11 @@ function formatCopyResult(result: FlowCopyResult): string {
     lines.push("3. Push your changes back to the instance");
     lines.push("4. Test with test_flow");
     lines.push("5. Publish with publish_flow when ready");
+  } else if (result.success) {
+    lines.push("");
+    lines.push(
+      "No new flow sys_id returned — copy may not have completed successfully."
+    );
   }
   if (result.errorMessage) {
     lines.push("");
