@@ -12,6 +12,7 @@ import {
   registerGetFlowErrorTool,
   registerCancelFlowTool,
   registerTestFlowTool,
+  registerCopyFlowTool,
 } from '../../src/tools/flow.js'
 
 /**
@@ -51,6 +52,7 @@ describe('Flow Designer Tools - Integration Tests', () => {
     registerGetFlowErrorTool(server)
     registerCancelFlowTool(server)
     registerTestFlowTool(server)
+    registerCopyFlowTool(server)
 
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
     await server.connect(serverTransport)
@@ -417,6 +419,50 @@ describe('Flow Designer Tools - Integration Tests', () => {
 
       const text = getText(result)
       // Either an error flag or success=false with an error message
+      expect(text).toMatch(/Error|Success: false/i)
+    }, 120_000)
+  })
+
+  // ─── copy_flow ──────────────────────────────────────────────────────
+
+  describe('copy_flow', () => {
+    // Known OOB flow: e89e3ade731310108ef62d2b04f6a744 ("Change - Standard")
+    // Known target app scope sys_id: 4a5a6115402946939ee48e3fe80f60f8
+    const SOURCE_FLOW_SYS_ID = 'e89e3ade731310108ef62d2b04f6a744'
+    const TARGET_SCOPE_SYS_ID = '4a5a6115402946939ee48e3fe80f60f8'
+
+    it('should copy a flow into the target scope and return the new flow sys_id', async () => {
+      const result = await client.callTool({
+        name: 'copy_flow',
+        arguments: {
+          instance: SN_INSTANCE,
+          source_flow_id: SOURCE_FLOW_SYS_ID,
+          name: 'Copy of Change - Standard (integration test)',
+          target_scope: TARGET_SCOPE_SYS_ID,
+        },
+      })
+
+      expect(result.isError).toBeFalsy()
+      const text = getText(result)
+      expect(text).toContain('=== Flow Copy Result ===')
+      expect(text).toContain('Success: true')
+      expect(text).toMatch(/New Flow sys_id: [0-9a-f]{32}/)
+      expect(text).toContain('now-sdk transform --flow')
+      expect(text).toContain('draft/unpublished state')
+    }, 120_000)
+
+    it('should return an error for a non-existent source flow sys_id', async () => {
+      const result = await client.callTool({
+        name: 'copy_flow',
+        arguments: {
+          instance: SN_INSTANCE,
+          source_flow_id: '00000000000000000000000000000000',
+          name: 'Should Fail',
+          target_scope: TARGET_SCOPE_SYS_ID,
+        },
+      })
+
+      const text = getText(result)
       expect(text).toMatch(/Error|Success: false/i)
     }, 120_000)
   })

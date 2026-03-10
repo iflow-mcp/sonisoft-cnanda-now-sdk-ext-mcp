@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { FlowManager, type FlowTestResult } from "@sonisoft/now-sdk-ext-core";
+import { FlowManager, type FlowTestResult, type FlowCopyResult } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 
 /**
@@ -691,6 +691,147 @@ export function registerTestFlowTool(server: McpServer): void {
             {
               type: "text" as const,
               text: `Error testing flow: ${message}`,
+            },
+          ],
+          isError: true,
+        };
+      }
+    }
+  );
+}
+
+// ============================================================
+// Helper: format FlowCopyResult for copy_flow output
+// ============================================================
+
+function formatCopyResult(result: FlowCopyResult): string {
+  const lines: string[] = [];
+  lines.push("=== Flow Copy Result ===");
+  lines.push(`Success: ${result.success}`);
+
+  if (result.newFlowSysId) {
+    lines.push(`New Flow sys_id: ${result.newFlowSysId}`);
+    lines.push("");
+    lines.push(
+      "The flow has been copied into your application scope in draft/unpublished state."
+    );
+    lines.push("");
+    lines.push("Recommended next steps:");
+    lines.push(
+      `1. Pull the flow using: now-sdk transform --flow ${result.newFlowSysId}`
+    );
+    lines.push("2. Modify the pulled source in your project");
+    lines.push("3. Push your changes back to the instance");
+    lines.push("4. Test with test_flow");
+    lines.push("5. Publish with publish_flow when ready");
+  } else if (result.success) {
+    lines.push("");
+    lines.push(
+      "No new flow sys_id returned — copy may not have completed successfully."
+    );
+  }
+  if (result.errorMessage) {
+    lines.push("");
+    lines.push(`Error: ${result.errorMessage}`);
+  }
+  if (result.errorCode !== undefined && result.errorCode !== 0) {
+    lines.push(`Error Code: ${result.errorCode}`);
+  }
+
+  return lines.join("\n");
+}
+
+// ============================================================
+// 9. copy_flow
+// ============================================================
+
+/**
+ * Registers the copy_flow MCP tool.
+ *
+ * Copies an existing Flow Designer flow into a target scoped application
+ * using FlowManager.copyFlow(), which posts to the ProcessFlow REST API
+ * (POST /api/now/processflow/flow/{id}/copy).
+ *
+ * This is the best-practice first step in the ServiceNow workflow
+ * for modifying any flow — OOB and shared flows must never be modified
+ * directly. The copy lands in draft/unpublished state in the target scope
+ * and can then be pulled locally, modified, pushed, tested, and published.
+ *
+ * Full lifecycle:
+ *   copy_flow → now-sdk transform → modify → push → test_flow → publish_flow
+ *
+ * @param server - The McpServer instance to register the tool on
+ */
+export function registerCopyFlowTool(server: McpServer): void {
+  server.registerTool(
+    "copy_flow",
+    {
+      title: "Copy Flow (Flow Designer)",
+      description:
+        "Copy an existing ServiceNow Flow Designer flow into a target scoped application. " +
+        "This is the best-practice first step when you want to modify any flow — " +
+        "OOB (out-of-box) and shared flows should not be modified directly. Copying " +
+        "into your application scope first keeps the original intact and gives you a " +
+        "flow you own and can freely modify.\n\n" +
+        "This tool enables the full AI-assisted flow development lifecycle:\n" +
+        "  copy_flow → pull with 'now-sdk transform' → modify → push → test_flow → publish_flow\n\n" +
+        "The copied flow lands in draft/unpublished state in the target scope with a new " +
+        "sys_id, independent of the source. The tool returns the new flow's sys_id and " +
+        "prints the exact 'now-sdk transform' command to pull it locally.\n\n" +
+        "Use list_scoped_apps to find the target_scope sys_id for your application.",
+      inputSchema: {
+        instance: z.string().optional().describe(INSTANCE_DESC),
+        source_flow_id: z
+          .string()
+          .describe(
+            "Source flow sys_id (32-char hex) or scoped name (e.g., \"global.change__standard\"). " +
+              "This is the flow you want to copy. It can be an OOB flow, a flow in global scope, " +
+              "or a flow in any other application scope."
+          ),
+        name: z
+          .string()
+          .describe(
+            "Display name for the newly created flow copy " +
+              "(e.g., \"Copy of Change - Standard\"). " +
+              "This becomes the flow's name in Flow Designer."
+          ),
+        target_scope: z
+          .string()
+          .describe(
+            "Scope sys_id of the target application to copy the flow into. " +
+              "This must be a sys_id (not a scope name). " +
+              "Use list_scoped_apps to find the sys_id for your application scope."
+          ),
+      },
+    },
+    async ({ instance, source_flow_id, name, target_scope }) => {
+      try {
+        const result = await withConnectionRetry(
+          instance,
+          async (snInstance) => {
+            // Do not pass scope to the FlowManager constructor — that scope only
+            // applies to BackgroundScriptExecutor, which copyFlow does not use
+            // (it uses the ProcessFlow REST API directly).
+            const mgr = new FlowManager(snInstance);
+            return await mgr.copyFlow({
+              sourceFlowId: source_flow_id,
+              name,
+              targetScope: target_scope,
+            });
+          }
+        );
+
+        return {
+          content: [{ type: "text" as const, text: formatCopyResult(result) }],
+        };
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : String(error);
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Error copying flow: ${message}`,
             },
           ],
           isError: true,
