@@ -3229,3 +3229,110 @@ Recommended next steps:
 4. Test with test_flow
 5. Publish with publish_flow when ready
 ```
+
+---
+
+## get_flow_execution_details
+
+Get rich execution details for a flow context: per-action timing, inputs, outputs, and high-level metadata (state, runtime, who ran it, test vs production).
+
+This is the **primary diagnostic tool** after `test_flow` or `execute_flow` — use it to understand what each action did, identify which step failed, inspect inputs and outputs, and iterate on the flow definition.
+
+Uses the ProcessFlow operations API (`GET /api/now/processflow/operations/flow/context/{id}`), the same endpoint Flow Designer uses to display execution details.
+
+> **Note:** Requires flow operations logging to be enabled on the instance. If the execution report is unavailable, the response will include a notice explaining why.
+
+### Typical Workflow
+
+```
+test_flow → get_flow_execution_details → diagnose → modify flow → test_flow again
+```
+
+### Parameters
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `instance` | string | No | `SN_AUTH_ALIAS` env var | The ServiceNow instance auth alias. |
+| `context_id` | string | **Yes** | — | The flow context sys_id returned by `test_flow`, `execute_flow`, `execute_subflow`, or `execute_action`. |
+| `scope` | string | No | — | Scope sys_id for the ProcessFlow API transaction scope parameter. |
+| `include_flow_definition` | boolean | No | `false` | Whether to include the full flow definition snapshot in the response. Enable only when you need to inspect the raw flow structure. |
+
+### Example Usage
+
+```json
+{
+  "name": "get_flow_execution_details",
+  "arguments": {
+    "instance": "dev224436",
+    "context_id": "d4e5f6789012345678abcdef01234567"
+  }
+}
+```
+
+### Example Output
+
+```
+=== Flow Execution Details ===
+Context ID: d4e5f6789012345678abcdef01234567
+Flow: Change - Unauthorized Review
+State: COMPLETE
+Runtime: 1234ms
+Test Run: true
+Executed As: admin
+Initiated By: admin
+Triggered By: TEST_BUTTON
+Source Table: change_request
+Source Record: CHG0010042
+
+--- Action Results ---
+1. Create Incident  [COMPLETE, 120ms]
+   Inputs: {"table_name":"Incident"}
+   Outputs: {"sys_id":"INC0001234"}
+2. Update Record (Assign to Group)  [COMPLETE, 85ms]
+   Inputs: {"assignment_group":"Network"}
+```
+
+---
+
+## get_flow_logs
+
+Retrieve flow execution log entries from `sys_flow_log` for a given context.
+
+Log entries include error messages, step-level debug output, and cancellation reasons. Use this alongside `get_flow_execution_details` to get the full picture of what happened during an execution.
+
+> **Note:** Log entries may be empty for simple successful executions, or if the flow's reporting level is set to NONE. Errors and warnings are always logged regardless of the reporting level setting.
+
+### Parameters
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `instance` | string | No | `SN_AUTH_ALIAS` env var | The ServiceNow instance auth alias. |
+| `context_id` | string | **Yes** | — | The flow context sys_id returned by `test_flow`, `execute_flow`, `execute_subflow`, or `execute_action`. |
+| `limit` | number | No | `100` | Maximum number of log entries to return. |
+| `order_direction` | string | No | `"asc"` | Order direction: `"asc"` (oldest first) or `"desc"` (newest first). |
+
+### Example Usage
+
+```json
+{
+  "name": "get_flow_logs",
+  "arguments": {
+    "instance": "dev224436",
+    "context_id": "d4e5f6789012345678abcdef01234567",
+    "limit": 50,
+    "order_direction": "desc"
+  }
+}
+```
+
+### Example Output
+
+```
+=== Flow Execution Logs ===
+Context ID: d4e5f6789012345678abcdef01234567
+Entries: 3
+
+[1] INFO  | action.create_record              | Record created: INC0001234 [2024-06-01 12:34:56]
+[2] INFO  | action.update_record              | Updated assignment_group [2024-06-01 12:34:57]
+[3] ERROR | action.send_notification          | Failed to send email: no recipients found [2024-06-01 12:34:58]
+```
