@@ -1,6 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { FlowManager, type FlowTestResult, type FlowCopyResult } from "@sonisoft/now-sdk-ext-core";
+import {
+  FlowManager,
+  type FlowTestResult,
+  type FlowCopyResult,
+  type FlowContextDetailsResult,
+  type FlowLogResult,
+} from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 
 /**
@@ -832,6 +838,357 @@ export function registerCopyFlowTool(server: McpServer): void {
             {
               type: "text" as const,
               text: `Error copying flow: ${message}`,
+            },
+          ],
+          isError: true,
+        };
+      }
+    }
+  );
+}
+
+// ============================================================
+// Helper: format FlowContextDetailsResult for get_flow_execution_details
+// ============================================================
+
+/** Map numeric log-level-like state codes to human-readable labels. */
+function mapFlowState(state: string): string {
+  const stateMap: Record<string, string> = {
+    COMPLETE: "COMPLETE",
+    IN_PROGRESS: "IN_PROGRESS",
+    WAITING: "WAITING",
+    ERROR: "ERROR",
+    CANCELLED: "CANCELLED",
+    QUEUED: "QUEUED",
+  };
+  return stateMap[state] ?? state;
+}
+
+function formatFlowExecutionDetails(result: FlowContextDetailsResult): string {
+  const lines: string[] = [];
+  lines.push("=== Flow Execution Details ===");
+  lines.push(`Context ID: ${result.contextId}`);
+
+  const ctx = result.flowContext;
+  if (ctx) {
+    lines.push(`Flow: ${ctx.name}`);
+    lines.push(`State: ${mapFlowState(ctx.state)}`);
+    lines.push(`Runtime: ${ctx.runTime}ms`);
+    lines.push(`Test Run: ${ctx.isTestRun}`);
+    lines.push(`Executed As: ${ctx.executedAs}`);
+    lines.push(`Initiated By: ${ctx.flowInitiatedBy}`);
+    if (ctx.executionSource?.callingSource) {
+      lines.push(`Triggered By: ${ctx.executionSource.callingSource}`);
+    }
+    if (ctx.executionSource?.executionSourceTable) {
+      lines.push(`Source Table: ${ctx.executionSource.executionSourceTable}`);
+    }
+    if (ctx.executionSource?.executionSourceRecordDisplay) {
+      lines.push(
+        `Source Record: ${ctx.executionSource.executionSourceRecordDisplay}`
+      );
+    }
+  }
+
+  const report = result.flowReport;
+  if (report) {
+    const actionReports = Object.values(report.actionOperationsReports ?? {});
+    const subflowReports = Object.values(
+      report.subflowOperationsReports ?? {}
+    );
+    const allReports = [...actionReports, ...subflowReports].sort(
+      (a, b) => parseInt(a.operationsCore.order) - parseInt(b.operationsCore.order)
+    );
+
+    if (allReports.length > 0) {
+      lines.push("");
+      lines.push("--- Action Results ---");
+      allReports.forEach((action, idx) => {
+        const label =
+          action.stepLabel ??
+          action.actionTypeName ??
+          `Action ${action.actionName}`;
+        const state = mapFlowState(action.operationsCore.state);
+        const runTime = action.operationsCore.runTime;
+        lines.push(`${idx + 1}. ${label}  [${state}, ${runTime}ms]`);
+
+        if (action.operationsCore.error) {
+          lines.push(`   Error: ${action.operationsCore.error}`);
+        }
+
+        const inputs = action.operationsInput?.data;
+        if (inputs && Object.keys(inputs).length > 0) {
+          const simplified: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(inputs)) {
+            simplified[k] = v.displayValue ?? v.value;
+          }
+          lines.push(`   Inputs: ${JSON.stringify(simplified)}`);
+        }
+
+        const outputs = action.operationsOutput?.data;
+        if (outputs && Object.keys(outputs).length > 0) {
+          const simplified: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(outputs)) {
+            simplified[k] = v.displayValue ?? v.value;
+          }
+          lines.push(`   Outputs: ${JSON.stringify(simplified)}`);
+        }
+      });
+    }
+
+    // Top-level flow outputs
+    const flowOutputs = report.operationsOutput?.data;
+    if (flowOutputs && Object.keys(flowOutputs).length > 0) {
+      lines.push("");
+      lines.push("--- Flow Outputs ---");
+      for (const [k, v] of Object.entries(flowOutputs)) {
+        lines.push(`  ${k}: ${v.displayValue ?? v.value}`);
+      }
+    }
+  }
+
+  // Report availability notice (shown when flowReport is missing)
+  const avail = result.flowReportAvailabilityDetails;
+  if (avail?.errorMessage && !report) {
+    lines.push("");
+    lines.push(`Note: ${avail.errorMessage}`);
+  }
+
+  if (result.errorMessage) {
+    lines.push("");
+    lines.push(`Error: ${result.errorMessage}`);
+  }
+
+  return lines.join("\n");
+}
+
+// ============================================================
+// Helper: format FlowLogResult for get_flow_logs
+// ============================================================
+
+function mapLogLevel(level: string): string {
+  switch (level) {
+    case "-1":
+      return "ERROR";
+    case "1":
+      return "WARN ";
+    case "2":
+      return "INFO ";
+    case "3":
+      return "DEBUG";
+    default:
+      return `L${level}  `;
+  }
+}
+
+function formatFlowLogs(result: FlowLogResult): string {
+  const lines: string[] = [];
+  lines.push("=== Flow Execution Logs ===");
+  lines.push(`Context ID: ${result.contextId}`);
+  lines.push(`Entries: ${result.entries.length}`);
+
+  if (result.entries.length === 0) {
+    lines.push("");
+    lines.push(
+      "No log entries found. Logs may be empty for simple successful executions, " +
+        "or flow logging may be disabled (reporting level NONE)."
+    );
+  } else {
+    lines.push("");
+    result.entries.forEach((entry, idx) => {
+      const level = mapLogLevel(entry.level);
+      const action = entry.action || "(flow)";
+      const ts = entry.createdOn ? ` [${entry.createdOn}]` : "";
+      lines.push(
+        `[${idx + 1}] ${level} | ${action.padEnd(30)} | ${entry.message}${ts}`
+      );
+    });
+  }
+
+  if (result.errorMessage) {
+    lines.push("");
+    lines.push(`Error: ${result.errorMessage}`);
+  }
+
+  return lines.join("\n");
+}
+
+// ============================================================
+// 10. get_flow_execution_details
+// ============================================================
+
+/**
+ * Registers the get_flow_execution_details MCP tool.
+ *
+ * Returns rich execution data for a flow context: per-action timing, inputs,
+ * outputs, execution metadata (who ran it, test vs production, runtime, etc.).
+ * Uses FlowManager.getFlowContextDetails() which calls the ProcessFlow operations API
+ * (GET /api/now/processflow/operations/flow/context/{id}).
+ *
+ * This is the primary tool to use after test_flow to understand what happened
+ * in an execution, diagnose failures, and iterate on the flow definition.
+ *
+ * @param server - The McpServer instance to register the tool on
+ */
+export function registerGetFlowExecutionDetailsTool(server: McpServer): void {
+  server.registerTool(
+    "get_flow_execution_details",
+    {
+      title: "Get Flow Execution Details",
+      description:
+        "Get rich execution details for a flow context: per-action timing, inputs, " +
+        "outputs, and high-level metadata (state, runtime, who ran it, test vs production).\n\n" +
+        "This is the primary diagnostic tool after test_flow or execute_flow — use it to " +
+        "understand what each action did, identify which step failed, inspect inputs and " +
+        "outputs, and iterate on the flow definition.\n\n" +
+        "Uses the ProcessFlow operations API (GET /api/now/processflow/operations/flow/context/{id}), " +
+        "the same endpoint Flow Designer uses to display execution details.\n\n" +
+        "IMPORTANT: Requires flow operations logging to be enabled on the instance. If " +
+        "the execution report is unavailable, the response will include a notice explaining why.\n\n" +
+        "Typical workflow:\n" +
+        "  test_flow → get_flow_execution_details → diagnose → modify flow → test_flow again",
+      inputSchema: {
+        instance: z.string().optional().describe(INSTANCE_DESC),
+        context_id: z
+          .string()
+          .describe(
+            "The flow context sys_id returned by test_flow, execute_flow, " +
+              "execute_subflow, or execute_action (the contextId field in the result)."
+          ),
+        scope: z
+          .string()
+          .optional()
+          .describe(
+            "Scope sys_id for the ProcessFlow API transaction scope query parameter. " +
+              "If omitted, the API uses the default scope."
+          ),
+        include_flow_definition: z
+          .boolean()
+          .optional()
+          .describe(
+            "Whether to include the full flow definition snapshot in the response. " +
+              "Default: false. Enable only when you need to inspect the raw flow structure."
+          ),
+      },
+    },
+    async ({ instance, context_id, scope, include_flow_definition }) => {
+      try {
+        const result = await withConnectionRetry(
+          instance,
+          async (snInstance) => {
+            // Do not pass scope to the FlowManager constructor — that scope only
+            // applies to BackgroundScriptExecutor. getFlowContextDetails uses
+            // the ProcessFlow REST API and receives scope via its own parameter.
+            const mgr = new FlowManager(snInstance);
+            return await mgr.getFlowContextDetails(
+              context_id,
+              scope,
+              include_flow_definition
+            );
+          }
+        );
+
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: formatFlowExecutionDetails(result),
+            },
+          ],
+        };
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : String(error);
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Error getting flow execution details: ${message}`,
+            },
+          ],
+          isError: true,
+        };
+      }
+    }
+  );
+}
+
+// ============================================================
+// 11. get_flow_logs
+// ============================================================
+
+/**
+ * Registers the get_flow_logs MCP tool.
+ *
+ * Retrieves flow execution log entries from sys_flow_log for a given context.
+ * Uses FlowManager.getFlowLogs() to query the log table.
+ *
+ * Log entries include error messages, step-level logs, and cancellation reasons.
+ * They may be empty for simple successful executions or when logging is disabled.
+ *
+ * @param server - The McpServer instance to register the tool on
+ */
+export function registerGetFlowLogsTool(server: McpServer): void {
+  server.registerTool(
+    "get_flow_logs",
+    {
+      title: "Get Flow Execution Logs",
+      description:
+        "Retrieve flow execution log entries from sys_flow_log for a given context.\n\n" +
+        "Log entries include error messages, step-level debug output, and cancellation " +
+        "reasons. Use this alongside get_flow_execution_details to get the full picture " +
+        "of what happened during an execution.\n\n" +
+        "Note: Log entries may be empty for simple successful executions, or if the flow's " +
+        "reporting level is set to NONE. Errors and warnings are always logged regardless " +
+        "of the reporting level setting.",
+      inputSchema: {
+        instance: z.string().optional().describe(INSTANCE_DESC),
+        context_id: z
+          .string()
+          .describe(
+            "The flow context sys_id returned by test_flow, execute_flow, " +
+              "execute_subflow, or execute_action."
+          ),
+        limit: z
+          .number()
+          .optional()
+          .describe("Maximum number of log entries to return. Default: 100."),
+        order_direction: z
+          .enum(["asc", "desc"])
+          .optional()
+          .describe(
+            'Order direction: "asc" (default, oldest first) or "desc" (newest first).'
+          ),
+      },
+    },
+    async ({ instance, context_id, limit, order_direction }) => {
+      try {
+        const result = await withConnectionRetry(
+          instance,
+          async (snInstance) => {
+            // Do not pass scope to the FlowManager constructor — getFlowLogs
+            // queries sys_flow_log via the table API, not BackgroundScriptExecutor.
+            const mgr = new FlowManager(snInstance);
+            return await mgr.getFlowLogs(context_id, {
+              limit,
+              orderDirection: order_direction,
+            });
+          }
+        );
+
+        return {
+          content: [
+            { type: "text" as const, text: formatFlowLogs(result) },
+          ],
+        };
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : String(error);
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Error getting flow logs: ${message}`,
             },
           ],
           isError: true,

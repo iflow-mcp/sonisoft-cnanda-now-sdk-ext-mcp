@@ -12,15 +12,24 @@ jest.unstable_mockModule('../../../src/common/connection.js', () => ({
 
 const mockTestFlow = jest.fn<(...args: any[]) => Promise<any>>()
 const mockCopyFlow = jest.fn<(...args: any[]) => Promise<any>>()
+const mockGetFlowContextDetails = jest.fn<(...args: any[]) => Promise<any>>()
+const mockGetFlowLogs = jest.fn<(...args: any[]) => Promise<any>>()
 jest.unstable_mockModule('@sonisoft/now-sdk-ext-core', () => ({
   FlowManager: jest.fn().mockImplementation(() => ({
     testFlow: mockTestFlow,
     copyFlow: mockCopyFlow,
+    getFlowContextDetails: mockGetFlowContextDetails,
+    getFlowLogs: mockGetFlowLogs,
   })),
 }))
 
 // Dynamic import after mocks (required for ESM)
-const { registerTestFlowTool, registerCopyFlowTool } = await import('../../../src/tools/flow.js')
+const {
+  registerTestFlowTool,
+  registerCopyFlowTool,
+  registerGetFlowExecutionDetailsTool,
+  registerGetFlowLogsTool,
+} = await import('../../../src/tools/flow.js')
 
 // ============================================================
 // test_flow
@@ -450,6 +459,436 @@ describe('copy_flow tool', () => {
           name: 'My Copy',
           target_scope: '4a5a6115402946939ee48e3fe80f60f8',
         },
+      })
+
+      expect(result.isError).toBe(true)
+      const text = (result.content as any[])[0].text
+      expect(text).toContain('No credentials found')
+    })
+  })
+})
+
+// ============================================================
+// get_flow_execution_details
+// ============================================================
+
+describe('get_flow_execution_details tool', () => {
+  let server: McpServer
+  let client: Client
+
+  const MOCK_CONTEXT_ID = 'a1b2c3d4e5f6789012345678abcdef01'
+
+  const mockSuccessResult = {
+    success: true,
+    contextId: MOCK_CONTEXT_ID,
+    flowContext: {
+      flowId: 'flow123',
+      name: 'Change - Unauthorized Review',
+      state: 'COMPLETE',
+      runTime: '1234',
+      isTestRun: true,
+      executedAs: 'admin',
+      flowInitiatedBy: 'admin',
+      reporting: 'TRACE',
+      debugMode: false,
+      executionSource: {
+        callingSource: 'TEST_BUTTON',
+        executionSourceTable: 'change_request',
+        executionSourceRecord: 'rec123',
+        executionSourceRecordDisplay: 'CHG0001234',
+      },
+      enableOpsViewExpansion: false,
+      flowRetentionPolicyCandidate: false,
+    },
+    flowReport: {
+      flowId: 'snap123',
+      domainSeparationEnabled: false,
+      executionDomain: 'global',
+      actionOperationsReports: {
+        'act001': {
+          fStepCount: '3',
+          actionName: 'act001',
+          instanceReference: 'inst001',
+          stepLabel: 'Create Incident',
+          actionTypeName: 'Create Record',
+          stepComment: '',
+          operationsCore: { error: '', state: 'COMPLETE', startTime: '2024-01-01T00:00:00Z', order: '1', runTime: '120' },
+          relatedLinks: {},
+          operationsOutput: { data: { sys_id: { value: 'inc001', displayValue: 'INC0001234', inputUsed: false } } },
+          operationsInput: { data: { table_name: { value: 'incident', displayValue: 'Incident', inputUsed: true } } },
+          reportId: 'rep001',
+        },
+      },
+      subflowOperationsReports: {},
+      iterationOperationsReports: {},
+      instanceReference: 'flinst001',
+      operationsCore: { error: '', state: 'COMPLETE', startTime: '2024-01-01T00:00:00Z', order: '0', runTime: '1234', context: MOCK_CONTEXT_ID },
+      relatedLinks: {},
+      operationsOutput: { data: {} },
+      operationsInput: { data: {} },
+      reportId: 'flowrep001',
+    },
+  }
+
+  beforeEach(async () => {
+    jest.clearAllMocks()
+    mockWithConnectionRetry.mockImplementation(async (_alias: any, operation: any) => {
+      return operation({})
+    })
+
+    server = new McpServer({ name: "test-server", version: "1.0.0" })
+    registerGetFlowExecutionDetailsTool(server)
+
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await server.connect(serverTransport)
+
+    client = new Client({ name: "test-client", version: "1.0.0" })
+    await client.connect(clientTransport)
+  })
+
+  afterEach(async () => {
+    await client.close()
+    await server.close()
+  })
+
+  describe('tool registration', () => {
+    it('should be listed as a registered tool', async () => {
+      const { tools } = await client.listTools()
+      expect(tools.map((t) => t.name)).toContain('get_flow_execution_details')
+    })
+
+    it('should have the expected input schema properties', async () => {
+      const { tools } = await client.listTools()
+      const tool = tools.find((t) => t.name === 'get_flow_execution_details')!
+      const props = tool.inputSchema.properties!
+      expect(props).toHaveProperty('instance')
+      expect(props).toHaveProperty('context_id')
+      expect(props).toHaveProperty('scope')
+      expect(props).toHaveProperty('include_flow_definition')
+    })
+
+    it('should require context_id but not instance, scope, or include_flow_definition', async () => {
+      const { tools } = await client.listTools()
+      const tool = tools.find((t) => t.name === 'get_flow_execution_details')!
+      expect(tool.inputSchema.required).toContain('context_id')
+      expect(tool.inputSchema.required).not.toContain('instance')
+      expect(tool.inputSchema.required).not.toContain('scope')
+      expect(tool.inputSchema.required).not.toContain('include_flow_definition')
+    })
+  })
+
+  describe('execution', () => {
+    it('should return formatted flow context details with action results', async () => {
+      mockGetFlowContextDetails.mockResolvedValue(mockSuccessResult)
+
+      const result = await client.callTool({
+        name: 'get_flow_execution_details',
+        arguments: { context_id: MOCK_CONTEXT_ID },
+      })
+
+      expect(result.isError).toBeFalsy()
+      const text = (result.content as any[])[0].text
+      expect(text).toContain('=== Flow Execution Details ===')
+      expect(text).toContain(`Context ID: ${MOCK_CONTEXT_ID}`)
+      expect(text).toContain('Flow: Change - Unauthorized Review')
+      expect(text).toContain('State: COMPLETE')
+      expect(text).toContain('Runtime: 1234ms')
+      expect(text).toContain('Test Run: true')
+      expect(text).toContain('Executed As: admin')
+      expect(text).toContain('Triggered By: TEST_BUTTON')
+      expect(text).toContain('--- Action Results ---')
+      expect(text).toContain('Create Incident')
+      expect(text).toContain('COMPLETE')
+    })
+
+    it('should show action inputs and outputs', async () => {
+      mockGetFlowContextDetails.mockResolvedValue(mockSuccessResult)
+
+      const result = await client.callTool({
+        name: 'get_flow_execution_details',
+        arguments: { context_id: MOCK_CONTEXT_ID },
+      })
+
+      const text = (result.content as any[])[0].text
+      expect(text).toContain('Inputs:')
+      expect(text).toContain('Incident')
+      expect(text).toContain('Outputs:')
+      expect(text).toContain('INC0001234')
+    })
+
+    it('should pass the instance alias to withConnectionRetry', async () => {
+      mockGetFlowContextDetails.mockResolvedValue({ success: true, contextId: MOCK_CONTEXT_ID })
+
+      await client.callTool({
+        name: 'get_flow_execution_details',
+        arguments: { instance: 'dev224436', context_id: MOCK_CONTEXT_ID },
+      })
+
+      expect(mockWithConnectionRetry).toHaveBeenCalledWith('dev224436', expect.any(Function))
+    })
+
+    it('should pass correct args to FlowManager.getFlowContextDetails', async () => {
+      mockGetFlowContextDetails.mockResolvedValue({ success: true, contextId: MOCK_CONTEXT_ID })
+
+      await client.callTool({
+        name: 'get_flow_execution_details',
+        arguments: {
+          context_id: MOCK_CONTEXT_ID,
+          scope: 'scopeid789',
+          include_flow_definition: true,
+        },
+      })
+
+      expect(mockGetFlowContextDetails).toHaveBeenCalledWith(MOCK_CONTEXT_ID, 'scopeid789', true)
+    })
+
+    it('should show report availability notice when flowReport is absent', async () => {
+      mockGetFlowContextDetails.mockResolvedValue({
+        success: true,
+        contextId: MOCK_CONTEXT_ID,
+        flowContext: mockSuccessResult.flowContext,
+        flowReportAvailabilityDetails: {
+          errorMessage: 'Execution report not available — operations logging is disabled.',
+          errorLevel: 'notification-info',
+          linkMessage: '',
+          linkURL: '',
+        },
+      })
+
+      const result = await client.callTool({
+        name: 'get_flow_execution_details',
+        arguments: { context_id: MOCK_CONTEXT_ID },
+      })
+
+      const text = (result.content as any[])[0].text
+      expect(text).toContain('Note: Execution report not available')
+    })
+  })
+
+  describe('error handling', () => {
+    it('should return isError when getFlowContextDetails throws', async () => {
+      mockGetFlowContextDetails.mockRejectedValue(new Error('API timeout'))
+
+      const result = await client.callTool({
+        name: 'get_flow_execution_details',
+        arguments: { context_id: MOCK_CONTEXT_ID },
+      })
+
+      expect(result.isError).toBe(true)
+      const text = (result.content as any[])[0].text
+      expect(text).toContain('Error getting flow execution details')
+      expect(text).toContain('API timeout')
+    })
+
+    it('should return isError when credentials fail', async () => {
+      mockWithConnectionRetry.mockRejectedValue(new Error('No credentials found for alias: unknown'))
+
+      const result = await client.callTool({
+        name: 'get_flow_execution_details',
+        arguments: { instance: 'unknown', context_id: MOCK_CONTEXT_ID },
+      })
+
+      expect(result.isError).toBe(true)
+      const text = (result.content as any[])[0].text
+      expect(text).toContain('No credentials found')
+    })
+  })
+})
+
+// ============================================================
+// get_flow_logs
+// ============================================================
+
+describe('get_flow_logs tool', () => {
+  let server: McpServer
+  let client: Client
+
+  const MOCK_CONTEXT_ID = 'b2c3d4e5f6789012345678abcdef0123'
+
+  beforeEach(async () => {
+    jest.clearAllMocks()
+    mockWithConnectionRetry.mockImplementation(async (_alias: any, operation: any) => {
+      return operation({})
+    })
+
+    server = new McpServer({ name: "test-server", version: "1.0.0" })
+    registerGetFlowLogsTool(server)
+
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await server.connect(serverTransport)
+
+    client = new Client({ name: "test-client", version: "1.0.0" })
+    await client.connect(clientTransport)
+  })
+
+  afterEach(async () => {
+    await client.close()
+    await server.close()
+  })
+
+  describe('tool registration', () => {
+    it('should be listed as a registered tool', async () => {
+      const { tools } = await client.listTools()
+      expect(tools.map((t) => t.name)).toContain('get_flow_logs')
+    })
+
+    it('should have the expected input schema properties', async () => {
+      const { tools } = await client.listTools()
+      const tool = tools.find((t) => t.name === 'get_flow_logs')!
+      const props = tool.inputSchema.properties!
+      expect(props).toHaveProperty('instance')
+      expect(props).toHaveProperty('context_id')
+      expect(props).toHaveProperty('limit')
+      expect(props).toHaveProperty('order_direction')
+    })
+
+    it('should require context_id but not instance, limit, or order_direction', async () => {
+      const { tools } = await client.listTools()
+      const tool = tools.find((t) => t.name === 'get_flow_logs')!
+      expect(tool.inputSchema.required).toContain('context_id')
+      expect(tool.inputSchema.required).not.toContain('instance')
+      expect(tool.inputSchema.required).not.toContain('limit')
+      expect(tool.inputSchema.required).not.toContain('order_direction')
+    })
+  })
+
+  describe('execution', () => {
+    it('should return formatted log entries with level and message', async () => {
+      mockGetFlowLogs.mockResolvedValue({
+        success: true,
+        contextId: MOCK_CONTEXT_ID,
+        entries: [
+          {
+            sysId: 'log001',
+            level: '2',
+            message: 'Record created: INC0001234',
+            action: 'action.create_record',
+            operation: 'create',
+            order: '1',
+            createdOn: '2024-01-01 00:00:01',
+            createdBy: 'admin',
+          },
+          {
+            sysId: 'log002',
+            level: '-1',
+            message: 'Failed to send notification: no recipients',
+            action: 'action.send_email',
+            operation: 'execute',
+            order: '2',
+            createdOn: '2024-01-01 00:00:02',
+            createdBy: 'admin',
+          },
+        ],
+      })
+
+      const result = await client.callTool({
+        name: 'get_flow_logs',
+        arguments: { context_id: MOCK_CONTEXT_ID },
+      })
+
+      expect(result.isError).toBeFalsy()
+      const text = (result.content as any[])[0].text
+      expect(text).toContain('=== Flow Execution Logs ===')
+      expect(text).toContain(`Context ID: ${MOCK_CONTEXT_ID}`)
+      expect(text).toContain('Entries: 2')
+      expect(text).toContain('INFO ')
+      expect(text).toContain('Record created: INC0001234')
+      expect(text).toContain('ERROR')
+      expect(text).toContain('Failed to send notification')
+    })
+
+    it('should show empty message when entries array is empty', async () => {
+      mockGetFlowLogs.mockResolvedValue({
+        success: true,
+        contextId: MOCK_CONTEXT_ID,
+        entries: [],
+      })
+
+      const result = await client.callTool({
+        name: 'get_flow_logs',
+        arguments: { context_id: MOCK_CONTEXT_ID },
+      })
+
+      const text = (result.content as any[])[0].text
+      expect(text).toContain('Entries: 0')
+      expect(text).toContain('No log entries found')
+    })
+
+    it('should pass the instance alias to withConnectionRetry', async () => {
+      mockGetFlowLogs.mockResolvedValue({ success: true, contextId: MOCK_CONTEXT_ID, entries: [] })
+
+      await client.callTool({
+        name: 'get_flow_logs',
+        arguments: { instance: 'dev224436', context_id: MOCK_CONTEXT_ID },
+      })
+
+      expect(mockWithConnectionRetry).toHaveBeenCalledWith('dev224436', expect.any(Function))
+    })
+
+    it('should pass correct options to FlowManager.getFlowLogs', async () => {
+      mockGetFlowLogs.mockResolvedValue({ success: true, contextId: MOCK_CONTEXT_ID, entries: [] })
+
+      await client.callTool({
+        name: 'get_flow_logs',
+        arguments: {
+          context_id: MOCK_CONTEXT_ID,
+          limit: 50,
+          order_direction: 'desc',
+        },
+      })
+
+      expect(mockGetFlowLogs).toHaveBeenCalledWith(MOCK_CONTEXT_ID, { limit: 50, orderDirection: 'desc' })
+    })
+
+    it('should include timestamp in each log entry', async () => {
+      mockGetFlowLogs.mockResolvedValue({
+        success: true,
+        contextId: MOCK_CONTEXT_ID,
+        entries: [
+          {
+            sysId: 'log001',
+            level: '2',
+            message: 'Step executed',
+            action: 'action.step',
+            operation: 'execute',
+            order: '1',
+            createdOn: '2024-06-01 12:34:56',
+            createdBy: 'admin',
+          },
+        ],
+      })
+
+      const result = await client.callTool({
+        name: 'get_flow_logs',
+        arguments: { context_id: MOCK_CONTEXT_ID },
+      })
+
+      const text = (result.content as any[])[0].text
+      expect(text).toContain('2024-06-01 12:34:56')
+    })
+  })
+
+  describe('error handling', () => {
+    it('should return isError when getFlowLogs throws', async () => {
+      mockGetFlowLogs.mockRejectedValue(new Error('Table access denied'))
+
+      const result = await client.callTool({
+        name: 'get_flow_logs',
+        arguments: { context_id: MOCK_CONTEXT_ID },
+      })
+
+      expect(result.isError).toBe(true)
+      const text = (result.content as any[])[0].text
+      expect(text).toContain('Error getting flow logs')
+      expect(text).toContain('Table access denied')
+    })
+
+    it('should return isError when credentials fail', async () => {
+      mockWithConnectionRetry.mockRejectedValue(new Error('No credentials found for alias: unknown'))
+
+      const result = await client.callTool({
+        name: 'get_flow_logs',
+        arguments: { instance: 'unknown', context_id: MOCK_CONTEXT_ID },
       })
 
       expect(result.isError).toBe(true)

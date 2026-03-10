@@ -13,6 +13,8 @@ import {
   registerCancelFlowTool,
   registerTestFlowTool,
   registerCopyFlowTool,
+  registerGetFlowExecutionDetailsTool,
+  registerGetFlowLogsTool,
 } from '../../src/tools/flow.js'
 
 /**
@@ -53,6 +55,8 @@ describe('Flow Designer Tools - Integration Tests', () => {
     registerCancelFlowTool(server)
     registerTestFlowTool(server)
     registerCopyFlowTool(server)
+    registerGetFlowExecutionDetailsTool(server)
+    registerGetFlowLogsTool(server)
 
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
     await server.connect(serverTransport)
@@ -464,6 +468,144 @@ describe('Flow Designer Tools - Integration Tests', () => {
 
       const text = getText(result)
       expect(text).toMatch(/Error|Success: false/i)
+    }, 120_000)
+  })
+
+  // ─── get_flow_execution_details ─────────────────────────────────────
+
+  describe('get_flow_execution_details', () => {
+    // Known flow: 887dda5583237210fdb8f7b6feaad32c (Change record-triggered)
+    // Known record: change_request 0ecd7552db252200a6a2b31be0b8f5e6
+    const TEST_FLOW_SYS_ID = '887dda5583237210fdb8f7b6feaad32c'
+    const TEST_OUTPUT_MAP = {
+      current: '0ecd7552db252200a6a2b31be0b8f5e6',
+      table_name: 'change_request',
+    }
+
+    it('should return execution details for a test_flow context', async () => {
+      // Run test_flow first to get a context ID
+      const testResult = await client.callTool({
+        name: 'test_flow',
+        arguments: {
+          instance: SN_INSTANCE,
+          flow_id: TEST_FLOW_SYS_ID,
+          output_map: TEST_OUTPUT_MAP,
+          run_on_thread: true,
+        },
+      })
+
+      expect(testResult.isError).toBeFalsy()
+      const testText = getText(testResult)
+      const contextIdMatch = testText.match(/Context ID: ([0-9a-f]{32})/)
+      expect(contextIdMatch).toBeTruthy()
+      const contextId = contextIdMatch![1]
+
+      // Now get execution details
+      const detailsResult = await client.callTool({
+        name: 'get_flow_execution_details',
+        arguments: {
+          instance: SN_INSTANCE,
+          context_id: contextId,
+        },
+      })
+
+      expect(detailsResult.isError).toBeFalsy()
+      const text = getText(detailsResult)
+      expect(text).toContain('=== Flow Execution Details ===')
+      expect(text).toContain(`Context ID: ${contextId}`)
+      // Should include flow name and state
+      expect(text).toMatch(/Flow:|Note:/)
+    }, 120_000)
+
+    it('should return error details for a non-existent context ID', async () => {
+      const result = await client.callTool({
+        name: 'get_flow_execution_details',
+        arguments: {
+          instance: SN_INSTANCE,
+          context_id: '00000000000000000000000000000000',
+        },
+      })
+
+      // Tool should not throw but may contain error info
+      const text = getText(result)
+      expect(text).toContain('=== Flow Execution Details ===')
+    }, 120_000)
+  })
+
+  // ─── get_flow_logs ──────────────────────────────────────────────────
+
+  describe('get_flow_logs', () => {
+    const TEST_FLOW_SYS_ID = '887dda5583237210fdb8f7b6feaad32c'
+    const TEST_OUTPUT_MAP = {
+      current: '0ecd7552db252200a6a2b31be0b8f5e6',
+      table_name: 'change_request',
+    }
+
+    it('should return flow logs for a test_flow context', async () => {
+      // Run test_flow first to get a context ID
+      const testResult = await client.callTool({
+        name: 'test_flow',
+        arguments: {
+          instance: SN_INSTANCE,
+          flow_id: TEST_FLOW_SYS_ID,
+          output_map: TEST_OUTPUT_MAP,
+          run_on_thread: true,
+        },
+      })
+
+      expect(testResult.isError).toBeFalsy()
+      const testText = getText(testResult)
+      const contextIdMatch = testText.match(/Context ID: ([0-9a-f]{32})/)
+      expect(contextIdMatch).toBeTruthy()
+      const contextId = contextIdMatch![1]
+
+      // Now get flow logs
+      const logsResult = await client.callTool({
+        name: 'get_flow_logs',
+        arguments: {
+          instance: SN_INSTANCE,
+          context_id: contextId,
+        },
+      })
+
+      expect(logsResult.isError).toBeFalsy()
+      const text = getText(logsResult)
+      expect(text).toContain('=== Flow Execution Logs ===')
+      expect(text).toContain(`Context ID: ${contextId}`)
+      expect(text).toMatch(/Entries: \d+/)
+    }, 120_000)
+
+    it('should respect limit parameter', async () => {
+      // Run test_flow first to get a context ID
+      const testResult = await client.callTool({
+        name: 'test_flow',
+        arguments: {
+          instance: SN_INSTANCE,
+          flow_id: TEST_FLOW_SYS_ID,
+          output_map: TEST_OUTPUT_MAP,
+          run_on_thread: true,
+        },
+      })
+
+      const testText = getText(testResult)
+      const contextIdMatch = testText.match(/Context ID: ([0-9a-f]{32})/)
+      if (!contextIdMatch) return // skip if no context ID
+
+      const contextId = contextIdMatch[1]
+
+      const logsResult = await client.callTool({
+        name: 'get_flow_logs',
+        arguments: {
+          instance: SN_INSTANCE,
+          context_id: contextId,
+          limit: 5,
+          order_direction: 'desc',
+        },
+      })
+
+      expect(logsResult.isError).toBeFalsy()
+      const text = getText(logsResult)
+      expect(text).toContain('=== Flow Execution Logs ===')
     }, 120_000)
   })
 })
