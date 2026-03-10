@@ -3175,3 +3175,57 @@ Context ID: d4e5f6789012345678abcdef01234567
 
 The test has been submitted. Use get_flow_context_status to poll the execution status, then get_flow_outputs or get_flow_error once complete.
 ```
+
+---
+
+## copy_flow
+
+Copy an existing ServiceNow Flow Designer flow into a target scoped application. This is the **required first step** when you want to modify any flow — ServiceNow best practice dictates that OOB (out-of-box) and shared flows must never be modified directly; always copy into your application scope first, then modify the copy.
+
+This tool enables the full AI-assisted flow development lifecycle:
+
+> **`copy_flow`** → pull with `now-sdk transform` → modify → push → **`test_flow`** → **`publish_flow`**
+
+The copied flow lands in **draft/unpublished state** in the target scope with a new sys_id, fully independent of the source. The tool output includes the exact `now-sdk transform` command to pull the copy locally.
+
+> **Finding `target_scope`:** Use `list_scoped_apps` to find the sys_id of your target application scope. The `target_scope` parameter requires a sys_id, not a scope name string.
+
+### Parameters
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `instance` | string | No | `SN_AUTH_ALIAS` env var | The ServiceNow instance auth alias. |
+| `source_flow_id` | string | **Yes** | — | Source flow sys_id (32-char hex) or scoped name (e.g., `"global.change__standard"`). Can be an OOB flow, a flow in global scope, or any scoped flow. |
+| `name` | string | **Yes** | — | Display name for the newly created flow copy (e.g., `"Copy of Change - Standard"`). |
+| `target_scope` | string | **Yes** | — | Scope sys_id of the target application to copy the flow into. Use `list_scoped_apps` to find this value. |
+
+### Example Usage
+
+```json
+{
+  "name": "copy_flow",
+  "arguments": {
+    "instance": "dev224436",
+    "source_flow_id": "e89e3ade731310108ef62d2b04f6a744",
+    "name": "Copy of Change - Standard",
+    "target_scope": "4a5a6115402946939ee48e3fe80f60f8"
+  }
+}
+```
+
+### Example Output
+
+```
+=== Flow Copy Result ===
+Success: true
+New Flow sys_id: 887dda5583237210fdb8f7b6feaad32c
+
+The flow has been copied into your application scope in draft/unpublished state.
+
+Recommended next steps:
+1. Pull the flow using: now-sdk transform --flow 887dda5583237210fdb8f7b6feaad32c
+2. Modify the pulled source in your project
+3. Push your changes back to the instance
+4. Test with test_flow
+5. Publish with publish_flow when ready
+```
