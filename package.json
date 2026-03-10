@@ -1,5 +1,5 @@
 {
-  "name": "@sonisoft/now-sdk-ext-mcp",
+  "name": "@iflow-mcp/sonisoft-cnanda-now-sdk-ext-mcp",
   "version": "2.5.0",
   "description": "MCP server for interacting with ServiceNow instances via @sonisoft/now-sdk-ext-core",
   "keywords": [
@@ -23,7 +23,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {
-    "now-sdk-ext-mcp": "./dist/index.js"
+    "iflow-mcp_sonisoft-cnanda-now-sdk-ext-mcp": "./dist/index.js"
   },
   "files": [
     "dist"
