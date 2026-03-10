@@ -11,6 +11,7 @@ import {
   registerGetFlowOutputsTool,
   registerGetFlowErrorTool,
   registerCancelFlowTool,
+  registerTestFlowTool,
 } from '../../src/tools/flow.js'
 
 /**
@@ -49,6 +50,7 @@ describe('Flow Designer Tools - Integration Tests', () => {
     registerGetFlowOutputsTool(server)
     registerGetFlowErrorTool(server)
     registerCancelFlowTool(server)
+    registerTestFlowTool(server)
 
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
     await server.connect(serverTransport)
@@ -372,6 +374,50 @@ describe('Flow Designer Tools - Integration Tests', () => {
       const cancelText = getText(cancelResult)
       expect(cancelText).toContain('=== Flow Cancellation ===')
       expect(cancelText).toContain(`Context ID: ${contextId}`)
+    }, 120_000)
+  })
+
+  // ─── test_flow ──────────────────────────────────────────────────────
+
+  describe('test_flow', () => {
+    // Known flow: 887dda5583237210fdb8f7b6feaad32c (Change record-triggered flow)
+    // Known record: change_request 0ecd7552db252200a6a2b31be0b8f5e6
+    const TEST_FLOW_SYS_ID = '887dda5583237210fdb8f7b6feaad32c'
+    const TEST_OUTPUT_MAP = {
+      current: '0ecd7552db252200a6a2b31be0b8f5e6',
+      table_name: 'change_request',
+    }
+
+    it('should test a flow and return a context ID', async () => {
+      const result = await client.callTool({
+        name: 'test_flow',
+        arguments: {
+          instance: SN_INSTANCE,
+          flow_id: TEST_FLOW_SYS_ID,
+          output_map: TEST_OUTPUT_MAP,
+        },
+      })
+
+      expect(result.isError).toBeFalsy()
+      const text = getText(result)
+      expect(text).toContain('=== Flow Test Result ===')
+      expect(text).toContain('Success: true')
+      expect(text).toMatch(/Context ID: [0-9a-f]{32}/)
+    }, 120_000)
+
+    it('should return an error for a non-existent flow sys_id', async () => {
+      const result = await client.callTool({
+        name: 'test_flow',
+        arguments: {
+          instance: SN_INSTANCE,
+          flow_id: '00000000000000000000000000000000',
+          output_map: { current: '00000000000000000000000000000000', table_name: 'incident' },
+        },
+      })
+
+      const text = getText(result)
+      // Either an error flag or success=false with an error message
+      expect(text).toMatch(/Error|Success: false/i)
     }, 120_000)
   })
 })

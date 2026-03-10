@@ -2831,11 +2831,13 @@ Size: 12 bytes
 
 ## execute_flow
 
-Execute a ServiceNow Flow Designer flow by scoped name. Runs the flow using `sn_fd.FlowAPI` via a background script.
+Execute a **published** ServiceNow Flow Designer flow by scoped name. Runs the flow using `sn_fd.FlowAPI` via a background script.
 
 In **foreground** mode (default), the call blocks until the flow completes and returns outputs directly. In **background** mode, it returns immediately with a context ID — use `get_flow_context_status` to poll, then `get_flow_outputs` or `get_flow_error` to retrieve results.
 
 > **Important:** Flows with approval or wait steps **must** use background mode — foreground mode will fail if the flow enters a waiting state.
+
+> **Note:** This tool requires the flow to be published. If you are iterating and building a flow that may not be published yet, use [`test_flow`](#test_flow) instead — it tests the flow in its current draft state, exactly as the 'Test' button in Flow Designer does.
 
 ### Parameters
 
@@ -3122,4 +3124,54 @@ Cancel a running or paused flow execution by its context ID. Use this to stop a 
 === Flow Cancellation ===
 Context ID: a1b2c3d4e5f6789012345678abcdef01
 Success: true
+```
+
+---
+
+## test_flow
+
+Test a ServiceNow Flow Designer flow without requiring it to be published. This is the **primary tool to use when building and iterating on a flow** — it invokes the same API as the 'Test' button in Flow Designer, running the flow in its current saved (draft) state.
+
+Unlike `execute_flow` (which requires a published flow and uses `sn_fd.FlowAPI`), `test_flow` works on unpublished drafts via the ProcessFlow REST API (`POST /api/now/processflow/flow/{id}/test`).
+
+The tool returns a context ID on success — use `get_flow_context_status` to poll the execution status, then `get_flow_outputs` or `get_flow_error` once complete.
+
+### Parameters
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `instance` | string | No | `SN_AUTH_ALIAS` env var | The ServiceNow instance auth alias. |
+| `flow_id` | string | **Yes** | — | Flow sys_id (32-char hex) or scoped name (e.g., `"x_myapp.my_flow"`). The flow does not need to be published. |
+| `output_map` | object | **Yes** | — | Maps trigger output variable names to concrete test values. For record-triggered flows: `{ "current": "<record_sys_id>", "table_name": "<table>" }`. Open the flow in Flow Designer and inspect the trigger to see the available variable names. |
+| `scope` | string | No | _(auto-resolved from flow definition)_ | Scope sys_id for the transaction scope query parameter. |
+| `run_on_thread` | boolean | No | `true` | Whether to run the test synchronously on the current thread. |
+
+> **Determining `output_map` keys:** Open the flow in Flow Designer, click the trigger, and look at the **Outputs** section. Each output variable listed there corresponds to a key in `output_map`. Common patterns:
+> - Record-triggered flows: `{ "current": "<sys_id>", "table_name": "<table>" }`
+> - Schedule-triggered flows: `{}` (no trigger outputs)
+
+### Example Usage
+
+```json
+{
+  "name": "test_flow",
+  "arguments": {
+    "instance": "dev224436",
+    "flow_id": "887dda5583237210fdb8f7b6feaad32c",
+    "output_map": {
+      "current": "0ecd7552db252200a6a2b31be0b8f5e6",
+      "table_name": "change_request"
+    }
+  }
+}
+```
+
+### Example Output
+
+```
+=== Flow Test Result ===
+Success: true
+Context ID: d4e5f6789012345678abcdef01234567
+
+The test has been submitted. Use get_flow_context_status to poll the execution status, then get_flow_outputs or get_flow_error once complete.
 ```

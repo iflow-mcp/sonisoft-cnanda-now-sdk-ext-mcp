@@ -119,6 +119,7 @@ import {
   registerGetFlowOutputsTool,
   registerGetFlowErrorTool,
   registerCancelFlowTool,
+  registerTestFlowTool,
 } from "./tools/flow.js";
 
 const server = new McpServer({
@@ -209,6 +210,7 @@ registerGetFlowContextStatusTool(server);
 registerGetFlowOutputsTool(server);
 registerGetFlowErrorTool(server);
 registerCancelFlowTool(server);
+registerTestFlowTool(server);
 
 // Prevent the process from crashing silently on unexpected errors.
 // Log to stderr (stdout is reserved for JSON-RPC).

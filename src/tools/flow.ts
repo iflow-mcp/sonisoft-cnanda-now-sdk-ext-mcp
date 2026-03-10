@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { FlowManager } from "@sonisoft/now-sdk-ext-core";
+import { FlowManager, type FlowTestResult } from "@sonisoft/now-sdk-ext-core";
 import { withConnectionRetry } from "../common/connection.js";
 
 /**
@@ -116,13 +116,17 @@ export function registerExecuteFlowTool(server: McpServer): void {
     {
       title: "Execute Flow",
       description:
-        "Execute a ServiceNow Flow Designer flow by scoped name. " +
+        "Execute a published ServiceNow Flow Designer flow by scoped name. " +
         "Runs the flow using sn_fd.FlowAPI via a background script.\n\n" +
         "In foreground mode (default), the call blocks until the flow completes and " +
         "returns outputs directly. In background mode, it returns immediately with a " +
         "context ID that you can poll with get_flow_context_status.\n\n" +
         "IMPORTANT: Flows with approval or wait steps MUST use background mode — " +
-        "foreground mode will fail if the flow enters a waiting state.",
+        "foreground mode will fail if the flow enters a waiting state.\n\n" +
+        "NOTE: This tool requires the flow to be published. If you are iterating and " +
+        "building a flow that may not be published yet, use test_flow instead — it " +
+        "tests the flow in its current draft state, exactly as the 'Test' button in " +
+        "Flow Designer does.",
       inputSchema: executionInputSchema,
     },
     async ({ instance, scoped_name, inputs, mode, timeout, quick, scope }) => {
@@ -484,6 +488,33 @@ export function registerGetFlowErrorTool(server: McpServer): void {
 }
 
 // ============================================================
+// Helper: format FlowTestResult for test_flow output
+// ============================================================
+
+function formatTestResult(result: FlowTestResult): string {
+  const lines: string[] = [];
+  lines.push("=== Flow Test Result ===");
+  lines.push(`Success: ${result.success}`);
+
+  if (result.contextId) {
+    lines.push(`Context ID: ${result.contextId}`);
+    lines.push("");
+    lines.push(
+      "The test has been submitted. Use get_flow_context_status to poll " +
+        "the execution status, then get_flow_outputs or get_flow_error once complete."
+    );
+  }
+  if (result.errorMessage) {
+    lines.push(`Error: ${result.errorMessage}`);
+  }
+  if (result.errorCode !== undefined && result.errorCode !== 0) {
+    lines.push(`Error Code: ${result.errorCode}`);
+  }
+
+  return lines.join("\n");
+}
+
+// ============================================================
 // 7. cancel_flow
 // ============================================================
 
@@ -542,6 +573,109 @@ export function registerCancelFlowTool(server: McpServer): void {
             {
               type: "text" as const,
               text: `Error cancelling flow: ${message}`,
+            },
+          ],
+          isError: true,
+        };
+      }
+    }
+  );
+}
+
+// ============================================================
+// 8. test_flow
+// ============================================================
+
+/**
+ * Registers the test_flow MCP tool.
+ *
+ * Tests a Flow Designer flow without requiring it to be published first.
+ * Uses FlowManager.testFlow(), which posts to the ProcessFlow REST API
+ * (POST /api/now/processflow/flow/{id}/test). This is the preferred tool
+ * when iteratively building and testing flows in Flow Designer.
+ *
+ * The method fetches the full flow definition, merges in the provided
+ * outputMap (trigger test values), and submits it to the test endpoint —
+ * identical to what the 'Test' button in Flow Designer does.
+ *
+ * @param server - The McpServer instance to register the tool on
+ */
+export function registerTestFlowTool(server: McpServer): void {
+  server.registerTool(
+    "test_flow",
+    {
+      title: "Test Flow (Flow Designer)",
+      description:
+        "Test a ServiceNow Flow Designer flow without requiring it to be published. " +
+        "This is the PRIMARY tool to use when building and iterating on a flow — it " +
+        "invokes the same API as the 'Test' button in Flow Designer, running the flow " +
+        "in its current saved (draft) state.\n\n" +
+        "Unlike execute_flow (which requires a published flow and uses sn_fd.FlowAPI), " +
+        "test_flow works on unpublished drafts via the ProcessFlow REST API " +
+        "(POST /api/now/processflow/flow/{id}/test).\n\n" +
+        "Provide the flow's sys_id or scoped name in flow_id, and supply trigger output " +
+        "variable values in output_map. For record-triggered flows this is typically " +
+        '{ "current": "<record_sys_id>", "table_name": "<table>" }. Check the flow\'s ' +
+        "trigger configuration in Flow Designer to determine the correct variable names.\n\n" +
+        "The tool returns a context ID on success — use get_flow_context_status to poll " +
+        "the execution, then get_flow_outputs or get_flow_error once complete.",
+      inputSchema: {
+        instance: z.string().optional().describe(INSTANCE_DESC),
+        flow_id: z
+          .string()
+          .describe(
+            "Flow sys_id (32-char hex) or scoped name (e.g., \"x_myapp.my_flow\"). " +
+              "The flow does not need to be published."
+          ),
+        output_map: z
+          .record(z.string())
+          .describe(
+            "Maps trigger output variable names to concrete test values. " +
+              "Keys are the variable names defined in the flow's trigger configuration in Flow Designer. " +
+              'For record-triggered flows: { "current": "<record_sys_id>", "table_name": "<table>" }. ' +
+              "Open the flow in Flow Designer and inspect the trigger to see the available variable names."
+          ),
+        scope: z
+          .string()
+          .optional()
+          .describe(
+            "Scope sys_id for the transaction scope query parameter. " +
+              "If omitted, the scope is auto-resolved from the flow definition."
+          ),
+        run_on_thread: z
+          .boolean()
+          .optional()
+          .describe(
+            "Whether to run the test synchronously on the current thread. Default: true."
+          ),
+      },
+    },
+    async ({ instance, flow_id, output_map, scope, run_on_thread }) => {
+      try {
+        const result = await withConnectionRetry(
+          instance,
+          async (snInstance) => {
+            const mgr = new FlowManager(snInstance, scope);
+            return await mgr.testFlow({
+              flowId: flow_id,
+              outputMap: output_map,
+              scope,
+              runOnThread: run_on_thread ?? true,
+            });
+          }
+        );
+
+        return {
+          content: [{ type: "text" as const, text: formatTestResult(result) }],
+        };
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : String(error);
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Error testing flow: ${message}`,
             },
           ],
           isError: true,
